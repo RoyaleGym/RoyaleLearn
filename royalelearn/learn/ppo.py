@@ -799,6 +799,12 @@ class PPOUpdate(Update):
                 with self._clock.phase("sync"):
                     group.broadcast_parameters(shared)
             self.model_updates += 1
+        if group is not None:
+            # Every rank's sums of its own minibatches onto rank 0, so the update's diagnostics
+            # are the whole batch's and not a sample of it.
+            with self._clock.phase("sync"):
+                packed = diagnostics.pack(self.stage_layout is not None)
+                diagnostics.unpack(group.reduce_sum(packed))
         return digest
 
     def replica_step(
@@ -1793,6 +1799,53 @@ class _Diagnostics:
         self._epoch_kl[index] += kl * chose_n
         self._epoch_clip[index] += clip * chose_n
         self._epoch_n[index] += chose_n
+
+    #: The counters ``pack`` carries, in order, after the tensors.
+    _COUNTS = ("samples", "minibatches", "actor_rows", "actor_forwards")
+
+    def pack(self, stages: bool) -> Tensor:
+        """Every sum this update accumulated, in one float64 vector of a fixed layout: what
+        ``rollout.learner_gpus`` adds up over the ranks. The gradient norms and the ratio
+        deviation are not in it: rank 0 measures them on the summed gradients and its own check.
+        ``stages`` puts the stage sums in, zero where this rank saw none."""
+        names = STAGE_KEYS if stages else ()
+        parts = [
+            self._chose,
+            *self._sums.values(),
+            *self._epoch_kl,
+            *self._epoch_clip,
+            *self._epoch_n,
+            *(
+                torch.as_tensor(self._stage_sums.get(name, 0.0), device=self.device)
+                for name in names
+            ),
+        ]
+        flat = torch.stack([part.to(device=self.device, dtype=torch.float64) for part in parts])
+        counts = torch.tensor(
+            [float(getattr(self, name)) for name in self._COUNTS],
+            dtype=torch.float64,
+            device=self.device,
+        )
+        self._packed_stages = bool(stages)
+        return torch.cat([flat, counts])
+
+    def unpack(self, flat: Tensor | None) -> None:
+        """Take the summed vector ``pack`` laid out; None (a helper rank's) changes nothing."""
+        if flat is None:
+            return
+        values = list(flat.to(torch.float32).unbind(0))
+        take = iter(values)
+        self._chose = next(take)
+        for name in self._sums:
+            self._sums[name] = next(take)
+        self._epoch_kl = [next(take) for _ in range(self.epochs)]
+        self._epoch_clip = [next(take) for _ in range(self.epochs)]
+        self._epoch_n = [next(take) for _ in range(self.epochs)]
+        if self._packed_stages:
+            self._stage_sums = {name: next(take) for name in STAGE_KEYS}
+        counts = flat[-len(self._COUNTS) :].cpu().tolist()
+        for name, value in zip(self._COUNTS, counts, strict=True):
+            setattr(self, name, round(value))
 
     def stage_fields(self) -> dict[str, float]:
         """``ppo/entropy_gate``, ``ppo/entropy_candidate``, ``ppo/entropy_tile`` and

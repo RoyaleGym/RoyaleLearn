@@ -17,10 +17,11 @@ add up to the batch's wherever they were computed. At the end of each batch the 
 summed onto rank 0, which clips and steps, and the parameters are broadcast back. Rank 0 is the
 only optimizer: there is no optimizer state to keep in step, and a checkpoint is rank 0's alone.
 
-Rank 0's alone, and so a sample of one minibatch in ``world``: the update's diagnostics
-(``ppo/kl`` and the rest), the ratio invariant, and what the terms measure. On a debug
-iteration each helper's first minibatch is gathered again on rank 0 and the two are compared,
-which is the check that a helper trains on the rows rank 0 would have.
+The update's diagnostics (``ppo/kl`` and the rest) are every rank's sums added up on rank 0 at
+the end of the update, so they describe the whole batch. Rank 0's alone, and so a sample of
+the minibatches: the ratio invariant and what the extension terms measure. On a debug iteration
+each helper's first minibatch is gathered again on rank 0 and the two are compared, which is the
+check that a helper trains on the rows rank 0 would have.
 """
 
 from __future__ import annotations
@@ -170,6 +171,13 @@ class Peers:
         with torch.no_grad():
             for parameter, piece in zip(params, flat.split(sizes), strict=True):
                 parameter.copy_(piece.view_as(parameter))
+
+    def reduce_sum(self, flat: Tensor) -> Tensor | None:
+        """``flat`` summed over the ranks: rank 0 gets the sum, a helper None."""
+        import torch.distributed as dist
+
+        dist.reduce(flat, dst=0, op=dist.ReduceOp.SUM)
+        return flat if self.rank == 0 else None
 
     def broadcast_model(self, model: torch.nn.Module) -> None:
         """Every tensor of rank 0's state dict onto every rank, at the start of an update.
@@ -337,6 +345,11 @@ class LearnerGroup(Peers):
 
     def broadcast_parameters(self, params: Sequence[Parameter]) -> None:
         self._guarded(super().broadcast_parameters, params)
+
+    def reduce_sum(self, flat: Tensor) -> Tensor | None:
+        out: list[Tensor | None] = []
+        self._guarded(lambda: out.append(Peers.reduce_sum(self, flat)))
+        return out[0]
 
     def end(self, update: PPOUpdate, buffer: RectBuffer, *, checking: bool) -> None:
         """Wait for every helper's update, and on a debug iteration compare its rows."""

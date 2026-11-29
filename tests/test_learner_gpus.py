@@ -62,8 +62,10 @@ def test_two_learners_take_the_step_one_takes(
     tmp_path: Path, cpu_groups: None, forced_rows: str
 ) -> None:
     """Plant: weight a rank's minibatches by their share of the rank's part instead of the
-    whole batch, or drop the gradient sum, and the two disagree by the size of the update."""
-    one, _ = _weights_after_one_iteration(
+    whole batch, or drop the gradient sum, and the two disagree by the size of the update; leave
+    the diagnostics rank 0's own, and they describe half the batch (samples_unused_frac reads
+    about a half)."""
+    one, row_one = _weights_after_one_iteration(
         _config(tmp_path / "one", None, forced_rows=forced_rows)
     )
     two, row = _weights_after_one_iteration(
@@ -72,8 +74,40 @@ def test_two_learners_take_the_step_one_takes(
     assert one.keys() == two.keys()
     worst = max(float((one[k] - two[k]).abs().max()) for k in one)
     assert worst < 1e-5, worst
+    # The update's diagnostics are the whole batch's on two learners as on one.
+    pooled = [key for key in POOLED if key in row_one]
+    assert len(pooled) >= 12, pooled
+    differ = {
+        key: (row_one[key], row[key])
+        for key in pooled
+        if abs(float(row_one[key]) - float(row[key])) > 1e-4 * max(1.0, abs(float(row_one[key])))
+    }
+    assert not differ, differ
     # The seconds between the ranks are their own phase.
     assert float(row["time/update_sync"]) > 0.0
+
+
+#: The ``ppo/`` keys summed over the ranks, which two learners report as one does. Not here:
+#: n_minibatches and actor_forwards, which count the forwards and so depend on how each rank's
+#: part of a batch divides into minibatches.
+POOLED = (
+    "ppo/policy_loss",
+    "ppo/value_loss",
+    "ppo/entropy",
+    "ppo/noop_entropy",
+    "ppo/entropy_normalised",
+    "ppo/logit_std",
+    "ppo/kl",
+    "ppo/clip_fraction",
+    "ppo/dual_clip_fraction",
+    "ppo/policy_loss_choice",
+    "ppo/actor_rows",
+    "ppo/samples_unused_frac",
+    "ppo/kl_epoch0",
+    "ppo/kl_epoch1",
+    "ppo/clip_fraction_epoch0",
+    "ppo/clip_fraction_epoch1",
+)
 
 
 def test_two_learners_under_overlap_take_the_steps_one_takes(

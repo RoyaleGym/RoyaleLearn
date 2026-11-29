@@ -251,7 +251,8 @@ card after the first. On a Slurm cluster that means one node with `--gres=gpu:N`
 - Collection, the critic's pass over the batch and GAE stay on the first card. Only the
   minibatches' forward and backward passes, and gathering their rows, are shared out.
 - `time/update_sync` is the seconds the cards spend exchanging weights and gradients.
-- The update's own diagnostics (`ppo/kl` and the rest) are measured on the first card's share.
+- The update's own diagnostics (`ppo/kl` and the rest) are added up over all the cards, so they
+  describe the whole batch. What an extension's loss terms measure is the first card's share.
 - A run on several cards is not bit-identical to the same run on one, so `determinism.tier`
   run_exact refuses it. The setting is not part of the run's identity, so a run can resume on a
   different number of cards.
