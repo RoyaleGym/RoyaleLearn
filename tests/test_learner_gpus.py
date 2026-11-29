@@ -57,7 +57,7 @@ def cpu_groups(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(ppo_module, "_adam", _sgd)
 
 
-@pytest.mark.parametrize("forced_rows", ["all", "critic_only"])
+@pytest.mark.parametrize("forced_rows", ["all", "critic_only", "critic_only_choice_mean"])
 def test_two_learners_take_the_step_one_takes(
     tmp_path: Path, cpu_groups: None, forced_rows: str
 ) -> None:
@@ -162,6 +162,70 @@ def test_a_helper_that_fails_stops_the_update_with_its_reason(
         pytest.raises(ddp.HelperFailure, match="planted"),
     ):
         run.iterate()
+
+
+def test_a_helper_that_dies_without_a_word_stops_the_update(
+    tmp_path: Path, cpu_groups: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A helper's process ends inside the update with nothing said, as one the kernel killed
+    would: rank 0's next collective fails and the run stops naming the exit, rather than waiting
+    on a peer that is gone. It fails at once where the transport sees the peer close, and at the
+    collective timeout where it does not: gloo on Windows, and NCCL under blocking wait. The
+    timeout is short here so that the test is."""
+    import ddp_support
+
+    monkeypatch.setattr(ddp, "RunRecipe", ddp_support.DiesInTheSecondReduce)
+    monkeypatch.setattr(ddp, "COLLECTIVE_TIMEOUT_S", 15.0)
+    with (
+        coordinator(_config(tmp_path, 2)) as run,
+        pytest.raises(ddp.HelperFailure, match="exit code 3"),
+    ):
+        run.iterate()
+
+
+def test_a_helper_that_cannot_build_stops_the_run_and_leaves_no_process(
+    tmp_path: Path, cpu_groups: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Three ranks, the last of which cannot build: the run refuses to start, with its reason,
+    and the helper that did build, waiting to be told to join, is told to stop instead."""
+    import multiprocessing
+
+    import ddp_support
+
+    monkeypatch.setattr(ddp, "RunRecipe", ddp_support.LastRankCannotBuild)
+    with (
+        pytest.raises(ddp.HelperFailure, match="planted: this helper cannot build"),
+        coordinator(_config(tmp_path, 3)),
+    ):
+        pass
+    left = [p.name for p in multiprocessing.active_children() if "learner" in p.name]
+    assert not left, left
+
+
+@pytest.mark.slow
+def test_two_learners_beside_a_gate(tmp_path: Path, cpu_groups: None) -> None:
+    """The gate's evaluation workers and the helper ranks are separate processes of one run;
+    a gate each iteration, on two learners, plays and decides as it does on one."""
+    from royalelearn import config as cfg
+
+    config = _config(tmp_path, 2)
+    # A gate the tiny run's four seeds can hold: its champion comparison included.
+    gate = cfg.GateConfig(
+        champion_games=8,
+        anchor_games=8,
+        stratified_snapshots=2,
+        stratified_games=8,
+        bootstrap_resamples=100,
+    )
+    config = msgspec.structs.replace(
+        config,
+        ladder=msgspec.structs.replace(config.ladder, candidate_every_env_steps=1, gate=gate),
+    )
+    with coordinator(config) as run:
+        run.iterate()
+        run.iterate()
+        assert run.last_decision is not None and run.gate_seconds_total > 0
+        assert all(float(row["time/update_sync"]) > 0.0 for row in run.rows)
 
 
 def test_the_setting_is_refused_where_it_cannot_mean_anything(tmp_path: Path) -> None:
