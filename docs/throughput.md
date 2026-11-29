@@ -241,6 +241,23 @@ a copy of this one, from a snapshot of the actor taken before the update, so eve
 first is one update behind the learner (`ppo/behaviour_lag_iterations`). It costs a second
 rectangle of memory, which the start-up memory check counts. No profile turns it on.
 
+**`rollout.learner_gpus`** spreads the update over several GPUs of one machine. Set it to the
+number of cards and start the run as you always do: the trainer starts a helper process for each
+card after the first. On a Slurm cluster that means one node with `--gres=gpu:N`. It works like this:
+
+- Each card trains its share of every batch's transitions, still in minibatches of
+  `ppo.minibatch_size`, so each card needs the memory one card needs today.
+- The gradients are summed onto the first card, which steps, and its weights go back to the others.
+- Collection, the critic's pass over the batch and GAE stay on the first card. Only the
+  minibatches' forward and backward passes, and gathering their rows, are shared out.
+- `time/update_sync` is the seconds the cards spend exchanging weights and gradients.
+- The update's own diagnostics (`ppo/kl` and the rest) are measured on the first card's share.
+- A run on several cards is not bit-identical to the same run on one, so `determinism.tier`
+  run_exact refuses it. The setting is not part of the run's identity, so a run can resume on a
+  different number of cards.
+
+Nobody has measured the speed-up here yet.
+
 ## Which resource is biting
 
 Four candidates, and the metrics row tells them apart. All of these keys are in `metrics.jsonl` and

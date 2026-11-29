@@ -187,6 +187,11 @@ reasoning that it schedules the collection rather than configures it. A resume w
 flipped prints the difference and continues. If you flip it, you are comparing two things
 that are not the same.
 
+**`rollout.learner_gpus` above 1.** Several GPUs sum their gradients in a different order than
+one GPU accumulates them, so the weights part in the last bits after the first update and keep
+parting. `run_exact` refuses the setting. Like `overlap`, it is not in the identity, so a run can
+resume on a different number of cards: the diff is printed and the run continues.
+
 **Changing the minibatch size for memory reasons.** The minibatch is how many battle steps
 the GPU chews at once. It looks like a pure memory knob and it is in the identity anyway,
 because it changes the arithmetic. The default is 256 (`royalelearn/config.py`,
