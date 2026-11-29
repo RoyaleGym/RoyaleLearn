@@ -16,7 +16,8 @@
   each helper holds its allocator to the run's `vram_fraction`, and on NCCL a collective that
   times out raises in rank 0 (blocking wait) and a broken group is aborted rather than destroyed.
   Left out of the run identity; refused under `determinism.tier` run_exact. `time/update_sync` is
-  the update's seconds between the ranks.
+  the update's seconds between the ranks. Tested on two and three processes on the CPU (gloo); it
+  has not yet run on several GPUs (NCCL).
 - `RunContext.learner_rank` and `learner_world`: which rank an extension's terms are built on,
   so a term that draws rows of its own can draw a different stream on each.
 - `Batch.shard`, `RectBuffer(attach=True)`, `replica_columns` / `take_replica_columns` and
