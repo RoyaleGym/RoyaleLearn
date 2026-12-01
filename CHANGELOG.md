@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.27
 
 - `time/update_gather`: the update's seconds building each minibatch from the rectangle (the
   rows' gather and decode), which the other phases left out and a run's time/update counted.
