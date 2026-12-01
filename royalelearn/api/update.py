@@ -138,6 +138,12 @@ class ActorLossTerm(Protocol):
     ``actor_trained`` is False on a frozen iteration, when ``loss`` was not called at all.
     ``state`` is what a checkpoint keeps (an empty dict keeps nothing); ``format_version`` is
     saved beside it and a different one refuses the resume.
+
+    Optional: ``measurement_tensors() -> Sequence[Tensor]``, the tensors ``finish`` reads its
+    measurements from, made in ``begin`` and added to in ``loss``. Under ``rollout.learner_gpus``
+    each rank builds its own term and trains its own rows, and the update sums each of these
+    tensors over the ranks, in place, before rank 0's ``finish``, so a term measures the whole
+    batch. A term without it reports rank 0's share.
     """
 
     extension: str

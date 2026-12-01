@@ -11,8 +11,8 @@
   which clips and steps, and the parameters are broadcast back. Rank 0's weights reach the
   helpers at the start of every update, so a resume, a rollback or starting weights need nothing
   more. The update's diagnostics (`ppo/kl` and the rest) are every rank's sums added up on rank 0,
-  so they describe the whole batch; the ratio invariant and the extension terms' measurements are
-  rank 0's own. A debug iteration compares each helper's first minibatch with rank 0's gather of
+  so they describe the whole batch, as are the extension terms' measurements where a term hands
+  them over (`measurement_tensors`); the ratio invariant is rank 0's own. A debug iteration compares each helper's first minibatch with rank 0's gather of
   the same cells. The ranks join their process group together once every helper has built,
   each helper holds its allocator to the run's `vram_fraction`, and on NCCL a collective that
   times out raises in rank 0 (blocking wait) and a broken group is aborted rather than destroyed.
@@ -21,6 +21,10 @@
   has not yet run on several GPUs (NCCL).
 - `RunContext.learner_rank` and `learner_world`: which rank an extension's terms are built on,
   so a term that draws rows of its own can draw a different stream on each.
+- An actor-loss term may define `measurement_tensors()`: the tensors its `finish` reads, made in
+  `begin`. Under `rollout.learner_gpus` the update sums them over the ranks, in place, before
+  rank 0's `finish`, so the term measures the whole batch; a term without it reports rank 0's
+  share.
 - `Batch.shard`, `RectBuffer(attach=True)`, `replica_columns` / `take_replica_columns` and
   `learn.transform.attach_policy_transform`, which the helper ranks are built from.
 

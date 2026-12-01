@@ -805,7 +805,26 @@ class PPOUpdate(Update):
             with self._clock.phase("sync"):
                 packed = diagnostics.pack(self.stage_layout is not None)
                 diagnostics.unpack(group.reduce_sum(packed))
+                self._pool_term_measurements(group)
         return digest
+
+    def _pool_term_measurements(self, group: Any) -> None:
+        """Each term's ``measurement_tensors`` summed over the ranks, in place on rank 0."""
+        tensors = [
+            tensor
+            for term in self.extra_actor_terms
+            for tensor in (getattr(term, "measurement_tensors", lambda: ())() or ())
+        ]
+        if not tensors:
+            return
+        flat = torch.cat([t.detach().reshape(-1).to(torch.float64) for t in tensors])
+        summed = group.reduce_sum(flat)
+        if summed is None:
+            return
+        sizes = [t.numel() for t in tensors]
+        with torch.no_grad():
+            for tensor, piece in zip(tensors, summed.split(sizes), strict=True):
+                tensor.copy_(piece.view_as(tensor).to(tensor.dtype))
 
     def replica_step(
         self, buffer: RectBuffer, sched: ScheduleState, *, checking: bool
