@@ -12,6 +12,11 @@
   terminal's Ctrl-C reaches every process in the group, so one pressed during a run on several
   GPUs killed the helpers, the update failed, and the run stopped without the checkpoint rank 0
   was about to write.
+- A gate's evaluation workers leave Ctrl-C to the parent, as the rollout workers already did. A
+  terminal's Ctrl-C reaches every process in the group, so one pressed during a gate killed the
+  workers, the gate failed, and the run stopped without the checkpoint the parent's handler was
+  about to write. On Linux and macOS the workers are also started with it ignored, which covers
+  the seconds a new worker spends importing. Contributed by IchNukeDichWeg (#2).
 
 ## 0.5.27
 
