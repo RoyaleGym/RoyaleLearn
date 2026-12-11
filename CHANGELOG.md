@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.28
 
 - Training on Apple's GPU (MPS), with `Learner(device="mps")` or `--device mps`. A copy from
   the host to the device is asynchronous only on CUDA, where the staging ring's events fence it;
