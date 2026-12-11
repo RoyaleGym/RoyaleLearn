@@ -191,8 +191,9 @@ class Learner:
 
     - ``n_envs``: battles played at once, in this process.
     - ``device``: "auto" (a GPU when torch can see one, else the CPU, with a line saying so),
-      "cuda" or "cpu". ``threads``: CPU threads for the network's arithmetic (default: half the
-      machine's logical cores, at most eight).
+      "cuda", "cpu" or "mps" (Apple's GPU, used only when asked for by name). ``threads``: CPU
+      threads for the network's arithmetic (default: half the machine's logical cores, at most
+      eight).
     - ``vram_fraction``: the share of the GPU's memory training may hold. "auto" is 0.8 on
       Windows, where a full card spills into system RAM instead of failing, and no cap elsewhere;
       None is no cap.

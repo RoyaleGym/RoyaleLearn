@@ -730,7 +730,11 @@ def describe_device(device: str = "cuda") -> str:
     run-exactness is promised within a device class rather than across all of them. An AMD card
     on torch's ROCm build is named by its architecture, the part of ``gcnArchName`` before any
     feature flags; on ZLUDA, which reports a made-up NVIDIA capability, it is marked as such.
+    Apple's GPU is ``"mps:<machine>"``, so a run started on a Mac's CPU is not carried on on its
+    GPU, or the other way round.
     """
+    if device.startswith("mps"):
+        return f"mps:{platform.machine()}"
     if not device.startswith("cuda"):
         return f"cpu:{platform.machine()}"
     try:

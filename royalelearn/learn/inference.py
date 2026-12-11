@@ -43,7 +43,7 @@ from royalegym.action import NOOP
 from ..api.policy import ObsBatch
 from ..api.rollout import GROUP_DEAD, GROUP_LEARNER, GROUP_SCRIPTED
 from ..seeding import ACT_CYCLE, derive_generator, stream_path
-from .buffer import _StagingRing
+from .buffer import _StagingRing, async_upload
 from .decode import STOCHASTIC, decode_actions, parse_mode, resolve_decoder
 from .distribution import MaskedCategorical, noop_checked_upstream, noop_violation_message
 from .graphs import GraphedForward, bucket
@@ -135,7 +135,7 @@ class RectGather:
             staged[:, 0] = current
         if not live.all():
             staged[~live] = 0
-        raw = slab[:count].to(self.device, non_blocking=True)
+        raw = slab[:count].to(self.device, non_blocking=async_upload(self.device))
         self._ring.copied()
         out = self.buffer._empty_obs(count)
         self.buffer.codec.unpack_to_device(raw, self.buffer._statics(), out)
@@ -518,7 +518,9 @@ class BatchedInference:
         staged = staging[: values.size]
         staged.numpy()[...] = values
         out = torch.empty(values.size, dtype=staging.dtype, device=self.device)
-        out.copy_(staged, non_blocking=True)
+        # Asynchronous on CUDA only: elsewhere the next call refills ``staging`` with nothing to
+        # wait on (see ``async_upload``).
+        out.copy_(staged, non_blocking=async_upload(self.device))
         return out
 
     def _choice_rows(self, cycle: int, slots: np.ndarray) -> np.ndarray:
@@ -649,8 +651,13 @@ class _StatAccumulator:
         # choice rows only.
         held = p_noop.index_select(0, choice_index)
         widths = n_legal.index_select(0, choice_index).to(held.dtype)
-        gap = distribution.hold_gap().index_select(0, choice_index).to(torch.float64)
-        legal_log = widths.to(torch.float64).log()
+        # float64 on the device, as everywhere else here, except on MPS, which has none: there
+        # these two go to the host first. That read waits for the device, so CUDA must not take
+        # it -- its rounds read nothing until ``drain``.
+        on_host = held.device.type == "mps"
+        gap = distribution.hold_gap().index_select(0, choice_index)
+        gap = (gap.cpu() if on_host else gap).to(torch.float64)
+        legal_log = (widths.cpu() if on_host else widths).to(torch.float64).log()
         self._pending.append(
             (
                 torch.stack(

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Training on Apple's GPU (MPS), with `Learner(device="mps")` or `--device mps`. A copy from
+  the host to the device is asynchronous only on CUDA, where the staging ring's events fence it;
+  on MPS an asynchronous copy was still reading its staging when the next fill rewrote it. The
+  float64 sums MPS cannot hold are taken on the host, on MPS only. An MPS run is a device class
+  of its own in the run identity, so a run is not carried on between a Mac's CPU and its GPU.
+  Contributed by IchNukeDichWeg (#1).
 - `rollout.learner_gpus`: a helper rank leaves Ctrl-C to rank 0, as a rollout worker does. A
   terminal's Ctrl-C reaches every process in the group, so one pressed during a run on several
   GPUs killed the helpers, the update failed, and the run stopped without the checkpoint rank 0

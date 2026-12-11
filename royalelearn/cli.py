@@ -88,7 +88,7 @@ def build_parser() -> argparse.ArgumentParser:
     train.add_argument("--run-name", default=None)
     train.add_argument("--until-timesteps", type=int, default=None)
     train.add_argument("--inline", action="store_true", help="one process, no worker farm")
-    train.add_argument("--device", default=None, choices=("cuda", "cpu"))
+    train.add_argument("--device", default=None, choices=("cuda", "cpu", "mps"))
     train.add_argument(
         "--allow-dirty",
         action="store_true",
