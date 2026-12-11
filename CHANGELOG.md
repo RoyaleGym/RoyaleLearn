@@ -17,6 +17,13 @@
   workers, the gate failed, and the run stopped without the checkpoint the parent's handler was
   about to write. On Linux and macOS the workers are also started with it ignored, which covers
   the seconds a new worker spends importing. Contributed by IchNukeDichWeg (#2).
+- `Learner(workers=..., eval_workers=...)`. `workers` above 1 steps the same `n_envs` battles in
+  that many worker processes, two shards each, while the Learner's process infers on its device;
+  1, the default, is the one-process run it always was, config hash unchanged. Above 1 the
+  workers rebuild `build_env` in new processes, so it has to be importable there: a script run
+  with python, not a notebook cell. `eval_workers` sets `rollout.eval_workers` for the gate.
+  The start-up line counts every battle, and a run refused because `n_envs` or `workers`
+  changed says so. Contributed by IchNukeDichWeg (#3).
 
 ## 0.5.27
 

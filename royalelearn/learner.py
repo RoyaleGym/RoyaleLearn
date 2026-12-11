@@ -28,7 +28,7 @@ from __future__ import annotations
 
 import math
 import os
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -184,12 +184,41 @@ def default_threads() -> int:
 TRAINING_SETTINGS = frozenset({"algo_digest"})
 
 
+#: Identity fields a ``Learner`` setting moves, named by the settings, for the refusal to carry a
+#: run on: the field names alone mean nothing to someone who set ``workers=4``.
+SETTINGS_BEHIND = {"rollout_digest": "n_envs or workers"}
+
+
+def _carry_on_refused(save_dir: Path, differences: Iterable[str]) -> str:
+    """Why a run in ``save_dir`` cannot be carried on, naming the settings where it can."""
+    lines = [
+        f"  {name} ({SETTINGS_BEHIND[name]})" if name in SETTINGS_BEHIND else f"  {name}"
+        for name in sorted(differences)
+    ]
+    return (
+        f"{save_dir} holds a run started with other settings for the battles, network, environment "
+        "or opponent, so this one cannot carry it on. Use the settings it was started with, or "
+        "give this run another save_dir. What differs:\n" + "\n".join(lines)
+    )
+
+
 class Learner:
     """One training run, set up from ``build_env`` and named settings, each with a default.
 
     The run:
 
-    - ``n_envs``: battles played at once, in this process.
+    - ``n_envs``: battles played at once.
+    - ``workers``: processes stepping those battles. 1 (the default) steps them all in this
+      process. More splits the same ``n_envs`` over that many worker processes, two shards each:
+      a worker steps one shard while this process infers the other's actions in one batch, so
+      ``n_envs`` must divide into ``2 * workers`` equal parts. Above 1 the workers rebuild
+      ``build_env`` in new processes, so it has to be importable there: defined in a script run
+      with python (behind ``if __name__ == "__main__":``) or in a module, not in a notebook cell.
+      It is part of the run's identity: a run is carried on with the value it started with, and
+      another value needs another ``save_dir``.
+    - ``eval_workers``: processes playing a gate's battles, which only ``opponent="self"`` runs
+      (default: ``rollout.eval_workers``'s 2; 1 plays them in this process). Not part of the
+      run's identity, so a run may carry on with another value.
     - ``device``: "auto" (a GPU when torch can see one, else the CPU, with a line saying so),
       "cuda", "cpu" or "mps" (Apple's GPU, used only when asked for by name). ``threads``: CPU
       threads for the network's arithmetic (default: half the machine's logical cores, at most
@@ -243,6 +272,8 @@ class Learner:
         build_env: Any,
         *,
         n_envs: int = 8,
+        workers: int = 1,
+        eval_workers: int | None = None,
         device: str = "auto",
         threads: int | None = None,
         vram_fraction: float | str | None = "auto",
@@ -306,6 +337,29 @@ class Learner:
                 f"steps_per_update {steps_per_update} is smaller than two decisions per battle "
                 f"of n_envs {n_envs}"
             )
+        workers = int(workers)
+        if workers < 1:
+            raise PreflightError(f"workers is {workers}; the battles need at least one process")
+        if workers > 1 and n_envs % (2 * workers):
+            raise PreflightError(
+                f"n_envs {n_envs} does not split into two equal shards for each of {workers} "
+                f"workers; make it a multiple of {2 * workers}"
+            )
+        if eval_workers is not None and int(eval_workers) < 1:
+            raise PreflightError(f"eval_workers is {eval_workers}; a gate needs at least one")
+        if workers == 1:
+            rollout = cfg.RolloutConfig(
+                source="inline", workers=1, games_per_worker=int(n_envs), shards_per_worker=1
+            )
+        else:
+            rollout = cfg.RolloutConfig(
+                source="process",
+                workers=workers,
+                games_per_worker=int(n_envs) // workers,
+                shards_per_worker=2,
+            )
+        if eval_workers is not None:
+            rollout = msgspec.structs.replace(rollout, eval_workers=int(eval_workers))
         steps = int(steps_per_update)
         width = int(trunk_channels)
         ppo: dict[str, Any] = {
@@ -343,9 +397,7 @@ class Learner:
             "runs_dir": str(self.save_dir.parent),
             "env": None,
             "extra_component_modules": [path.rsplit(".", 1)[0] + "."],
-            "rollout": cfg.RolloutConfig(
-                source="inline", workers=1, games_per_worker=int(n_envs), shards_per_worker=1
-            ),
+            "rollout": rollout,
             "net": cfg.NetConfig(
                 channels=width,
                 blocks=int(trunk_blocks),
@@ -426,7 +478,13 @@ class Learner:
             self._say_what_changed()
         print(
             f"training in {self.save_dir} on {config.env.engine.cls.rsplit('.', 1)[-1]}: "
-            f"{config.rollout.games_per_worker} battles at once, a line every "
+            f"{config.rollout.workers * config.rollout.games_per_worker} battles at once"
+            + (
+                f" in {config.rollout.workers} worker processes"
+                if config.rollout.source == "process"
+                else ""
+            )
+            + ", a line every "
             f"{config.ppo.timesteps_per_iteration:,} steps"
             + (f", carrying on from {latest}" if latest is not None else "")
         )
@@ -438,10 +496,7 @@ class Learner:
         except IdentityMismatch as mismatch:
             if latest is None or set(mismatch.differences) - TRAINING_SETTINGS:
                 raise PreflightError(
-                    f"{self.save_dir} holds a run started with another network, environment or "
-                    "opponent setup, so this one cannot carry it on. Use the settings it was "
-                    "started with, or give this run another save_dir. What differs:\n"
-                    + "\n".join(f"  {name}" for name in sorted(mismatch.differences))
+                    _carry_on_refused(self.save_dir, mismatch.differences)
                 ) from mismatch
             print(
                 f"training settings changed since the last run in {self.save_dir}; carrying on "
