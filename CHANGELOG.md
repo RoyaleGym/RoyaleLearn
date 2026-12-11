@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- `rollout.learner_gpus`: a helper rank leaves Ctrl-C to rank 0, as a rollout worker does. A
+  terminal's Ctrl-C reaches every process in the group, so one pressed during a run on several
+  GPUs killed the helpers, the update failed, and the run stopped without the checkpoint rank 0
+  was about to write.
+
 ## 0.5.27
 
 - `time/update_gather`: the update's seconds building each minibatch from the rectangle (the

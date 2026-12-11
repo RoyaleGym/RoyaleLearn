@@ -31,6 +31,7 @@ import datetime
 import os
 import queue as queue_module
 import shutil
+import signal
 import tempfile
 import time
 import traceback
@@ -502,6 +503,18 @@ def _model_layout(model: torch.nn.Module) -> list[tuple[str, tuple[int, ...], st
     return [(k, tuple(v.shape), str(v.dtype)) for k, v in model.state_dict().items()]
 
 
+def _ignore_ctrl_c() -> None:
+    """Leave Ctrl-C to rank 0, as a rollout worker does (``rollout.worker.preamble``).
+
+    An interrupt at the terminal reaches every process in the group. Rank 0 turns the first one
+    into "stop after this update, with a checkpoint" and closes the group itself; a helper that
+    died of it would fail that very update instead.
+    """
+    # Only the main thread of a process may install a handler.
+    with contextlib.suppress(ValueError, OSError):
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+
+
 def _helper_main(
     rank: int,
     world: int,
@@ -515,6 +528,7 @@ def _helper_main(
 ) -> None:
     """A helper rank: build, join, then one update per message until told to stop."""
 
+    _ignore_ctrl_c()
     replica: Replica | None = None
     joined = False
     broken = False

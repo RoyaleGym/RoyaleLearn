@@ -63,3 +63,46 @@ def test_each_collective_does_what_the_update_needs_of_it() -> None:
     # Rank 0's state dict on every rank, the strided buffer with it.
     assert one["state"] == zero["state"]
     assert one["state"]["strided"] == [[0.0, 10.0, 20.0], [30.0, 40.0, 50.0]]
+
+
+def test_a_helper_leaves_ctrl_c_to_rank_0_before_anything_else(monkeypatch) -> None:
+    """First, before the build: a helper that dies of a terminal Ctrl-C fails the update that
+    rank 0 was finishing so it could write its checkpoint."""
+    from types import SimpleNamespace
+
+    from royalelearn.learn import ddp
+
+    calls: list[str] = []
+    sent: list[tuple[Any, ...]] = []
+
+    def build(**_kwargs: Any) -> None:
+        calls.append("build")
+        raise RuntimeError("no replica here")
+
+    monkeypatch.setattr(ddp, "_ignore_ctrl_c", lambda: calls.append("ctrl-c"))
+    ddp._helper_main(
+        1,
+        2,
+        "gloo",
+        "",
+        SimpleNamespace(build=build),
+        "cpu",
+        None,
+        SimpleNamespace(put=sent.append),
+        1.0,
+    )
+    assert calls == ["ctrl-c", "build"]
+    assert sent[0][0] == "failed" and "no replica here" in sent[0][2]
+
+
+def test_the_helpers_ctrl_c_is_ignored() -> None:
+    import signal
+
+    from royalelearn.learn import ddp
+
+    before = signal.getsignal(signal.SIGINT)
+    try:
+        ddp._ignore_ctrl_c()
+        assert signal.getsignal(signal.SIGINT) == signal.SIG_IGN
+    finally:
+        signal.signal(signal.SIGINT, before)
