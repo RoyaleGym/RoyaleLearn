@@ -45,7 +45,7 @@ catches most first-run failures without spawning a worker or allocating a buffer
 (`royalelearn/cli.py`, `_doctor`). Run it first. It is free.
 
 `train` takes `--config` (required), and optionally `--run-name`, `--until-timesteps`,
-`--inline` (one process, no worker farm, useful for debugging), `--device cuda|cpu` and
+`--inline` (one process, no worker farm, useful for debugging), `--device cuda|cpu|mps` and
 `--allow-dirty` (below) (`cli.py`, `build_parser`). Everything a run writes lands in
 `runs/<run_name>-<run_id>/` (`coordinator.py`, `run_directory`).
 
